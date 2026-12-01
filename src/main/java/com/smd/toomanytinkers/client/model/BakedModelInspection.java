@@ -6,6 +6,7 @@ import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.block.model.IBakedModel;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.util.EnumFacing;
+import net.minecraftforge.client.model.pipeline.UnpackedBakedQuad;
 
 import java.lang.ref.Reference;
 import java.lang.reflect.Field;
@@ -128,7 +129,17 @@ public final class BakedModelInspection {
 
     /** 部件 LRU 只估计已有通用面；未挤出的 FoamFix 模型采用小额估值，不提前创建网格。 */
     public static long estimatedWeight(IBakedModel model) {
+        return estimatedWeight(model, Collections.newSetFromMap(new IdentityHashMap<>()));
+    }
+
+    private static long estimatedWeight(IBakedModel model, Set<IBakedModel> visited) {
+        if (model == null || !visited.add(model)) return 0;
         Access access = ACCESS.get(model.getClass());
+        if (access.kind == Kind.DELEGATE) {
+            try {
+                return 256L + estimatedWeight((IBakedModel) access.fields[0].get(model), visited);
+            } catch (IllegalAccessException ignored) { return 512L; }
+        }
         List<BakedQuad> quads;
         if (access.kind == Kind.FOAM_DYNAMIC || access.kind == Kind.FOAM_STATIC) {
             try {
@@ -144,6 +155,10 @@ public final class BakedModelInspection {
         if (quads != null) {
             for (BakedQuad quad : quads) {
                 bytes += 192L + (long) quad.getVertexData().length * Integer.BYTES;
+                if (quad instanceof UnpackedBakedQuad) {
+                    // 除 packed int[] 外，Forge 还保留四个顶点的 float[element][4]。
+                    bytes += 80L + 4L * (16L + 36L * quad.getFormat().getElementCount());
+                }
             }
         }
         return bytes;

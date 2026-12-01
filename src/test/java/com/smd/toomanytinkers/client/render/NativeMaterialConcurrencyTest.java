@@ -1,14 +1,20 @@
 package com.smd.toomanytinkers.client.render;
 
+import com.smd.toomanytinkers.mixin.client.hei.IngredientRendererMixin;
+import mezz.jei.render.IngredientRenderer;
+import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.texture.TextureMap;
+import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.client.resources.IResource;
 import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.util.ResourceLocation;
+import net.minecraft.util.EnumFacing;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import slimeknights.tconstruct.library.client.CustomTextureCreator;
 import slimeknights.tconstruct.library.client.MaterialRenderInfo;
 import slimeknights.tconstruct.library.materials.Material;
@@ -158,6 +164,47 @@ class NativeMaterialConcurrencyTest {
             assertEquals(0xff987654, recovered.sprite().getFrameTextureData(0)[0][0]);
             assertTrue(NativeMaterialTextures.hasRecipe(recovered.sprite()));
         }
+    }
+
+    @Test void heiKeepsManagedSpritesLiveAfterTheirFramesAreReleased() throws Exception {
+        material.renderInfo = info(new AtomicInteger(), 0xff123456, () -> {});
+        TextureAtlasSprite sprite;
+        try (var texture = NativeMaterialTextures.acquire(BASE, material)) {
+            sprite = texture.sprite();
+        }
+        NativeMaterialTextures.clearGpu();
+        assertEquals(0, sprite.getFrameCount());
+        assertTrue(NativeMaterialTextures.isManaged(sprite));
+        List<BakedQuad> quads = List.of(quad(sprite));
+
+        // 直接运行新版 HEI 的判断：帧释放后会被误判为静态。
+        var original = IngredientRenderer.class.getDeclaredMethod("hasAnimatedSprite", List.class);
+        original.setAccessible(true);
+        assertEquals(false, original.invoke(null, quads));
+        var callback = classifyForHei(quads);
+        assertTrue(callback.isCancelled());
+        assertTrue(callback.getReturnValue());
+        assertEquals(0, sprite.getFrameCount(), "判断动画不能重新加载像素帧");
+    }
+
+    @Test void heiRetainsItsOwnClassificationForUnmanagedSprites() throws Exception {
+        TextureAtlasSprite sprite = new Fixture("test:atlas", -1, () -> {});
+        assertFalse(classifyForHei(List.of(quad(sprite))).isCancelled());
+        sprite.setFramesTextureData(java.util.Arrays.asList(new int[1][4], new int[1][4]));
+        assertFalse(classifyForHei(List.of(quad(sprite))).isCancelled());
+    }
+
+    private static BakedQuad quad(TextureAtlasSprite sprite) {
+        return new BakedQuad(new int[28], -1, EnumFacing.SOUTH, sprite, true, DefaultVertexFormats.ITEM);
+    }
+
+    private static CallbackInfoReturnable<Boolean> classifyForHei(List<BakedQuad> quads) throws Exception {
+        var hook = IngredientRendererMixin.class.getDeclaredMethod("tmt$keepManagedSpritesLive",
+                List.class, CallbackInfoReturnable.class);
+        hook.setAccessible(true);
+        var callback = new CallbackInfoReturnable<Boolean>("hasAnimatedSprite", true);
+        hook.invoke(null, quads, callback);
+        return callback;
     }
 
     private void installContext() throws Exception {

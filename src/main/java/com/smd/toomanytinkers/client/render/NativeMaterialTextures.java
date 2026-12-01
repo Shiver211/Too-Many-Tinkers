@@ -4,6 +4,7 @@ import com.smd.toomanytinkers.TooManyTinkers;
 import com.smd.toomanytinkers.client.texture.AnimationTimeline;
 import com.smd.toomanytinkers.client.texture.NativeSpriteAnimationAccess;
 import com.smd.toomanytinkers.client.texture.NativeSpriteLoader;
+import com.smd.toomanytinkers.client.texture.SourceTextureCache;
 import com.smd.toomanytinkers.client.texture.NativeAtlasMaterial;
 import com.smd.toomanytinkers.client.texture.SpritePlacement;
 import com.smd.toomanytinkers.client.texture.PixelContentKey;
@@ -14,7 +15,6 @@ import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.client.renderer.texture.TextureUtil;
-import net.minecraft.client.resources.IResource;
 import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.client.resources.data.AnimationMetadataSection;
 import net.minecraft.util.ResourceLocation;
@@ -25,7 +25,6 @@ import org.lwjgl.opengl.GL11;
 
 import javax.annotation.Nullable;
 import java.awt.image.BufferedImage;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -42,7 +41,8 @@ import java.util.function.Function;
 public final class NativeMaterialTextures {
     private static final int PAGE_SIZE = 1024;
     private static final long GPU_BUDGET = 64L * 1024 * 1024;
-    private static final long PREPARED_BUDGET = 16L * 1024 * 1024;
+    // 从原有 CPU 准备预算划出源 PNG 复用空间，不增加总预算。
+    private static final long PREPARED_BUDGET = 16L * 1024 * 1024 - SourceTextureCache.BUDGET;
     private static final long ANIMATION_BUDGET = 32L * 1024 * 1024;
     private static final int ALIAS_LIMIT = 16_384;
     private static final Map<TextureAtlasSprite, Recipe> RECIPES = new WeakHashMap<>();
@@ -53,7 +53,6 @@ public final class NativeMaterialTextures {
     private static final List<Page> PAGES = new ArrayList<>();
     private static final ThreadLocal<List<TextureAtlasSprite>> AUXILIARY = new ThreadLocal<>();
     private static final ThreadLocal<Boolean> LOOKUP_GUARD = ThreadLocal.withInitial(() -> false);
-    private static final LinkedHashMap<ResourceLocation, Boolean> EXISTS = new LinkedHashMap<>(16, .75f, true);
     private static long animationBytes;
     private static long gpuBytes;
     private static long peakGpuBytes;
@@ -121,6 +120,7 @@ public final class NativeMaterialTextures {
         synchronized (NativeMaterialTextures.class) {
             atlasReady = false;
             generation++;
+            if (textureContext != null) textureContext.sources.clear();
             textureContext = null;
             TmtCustomTextureBridge.clearBaseIndex();
             expired = PREPARED.invalidate();
@@ -434,6 +434,7 @@ public final class NativeMaterialTextures {
     }
 
     private static List<Bundle> clearGpuLocked() {
+        if (textureContext != null) textureContext.sources.clear();
         for (Page page : PAGES) {
             for (TextureAtlasSprite sprite : page.animations) clearAnimationFrames(sprite);
             Minecraft.getMinecraft().getTextureManager().deleteTexture(page.location);
@@ -451,13 +452,13 @@ public final class NativeMaterialTextures {
         synchronized (NativeMaterialTextures.class) {
             atlasReady = false;
             generation++;
+            if (textureContext != null) textureContext.sources.clear();
             textureContext = null;
             TmtCustomTextureBridge.clearBaseIndex();
             expired = clearGpuLocked();
             RECIPES.clear();
             ATLAS_MATERIAL_SPRITES.clear();
             nativeAtlasPixelBytes = 0;
-            EXISTS.clear();
             tick = 0;
             drawDepth = 0;
         }
@@ -467,7 +468,8 @@ public final class NativeMaterialTextures {
     public static synchronized Stats stats() {
         return new Stats(PAGES.size(), RESIDENT.size(), gpuBytes, peakGpuBytes, PREPARED.bytes(), animationBytes,
                 generated, uploads, evictions, deduplicated, ATLAS_MATERIAL_SPRITES.size(), nativeAtlasPixelBytes,
-                generation, atlasReady);
+                generation, atlasReady, textureContext == null ? 0 : textureContext.sources.bytes(),
+                textureContext == null ? 0 : textureContext.sources.size());
     }
 
     private static TextureAtlasSprite createPrimary(TextureRequest request) {
@@ -534,7 +536,7 @@ public final class NativeMaterialTextures {
                 }
                 return directAtlasLookup(location, context.atlas::getTextureExtry);
             }
-        }, context.mipLevels);
+        }, context.mipLevels, context.sources);
     }
 
     private static ResourceLocation selectBase(TextureContext context, ResourceLocation base, @Nullable MaterialRenderInfo info) {
@@ -557,19 +559,10 @@ public final class NativeMaterialTextures {
     private static boolean exists(TextureContext context, ResourceLocation texture) {
         synchronized (NativeMaterialTextures.class) {
             ensureCurrent(context);
-            Boolean cached = EXISTS.get(texture);
-            if (cached != null) return cached;
         }
-        boolean found;
-        try (IResource ignored = context.resources.getResource(NativeSpriteLoader.textureFile(texture))) {
-            found = true;
-        } catch (IOException exception) {
-            found = false;
-        }
+        boolean found = context.sources.exists(NativeSpriteLoader.textureFile(texture));
         synchronized (NativeMaterialTextures.class) {
             ensureCurrent(context);
-            EXISTS.put(texture, found);
-            if (EXISTS.size() > 4096) EXISTS.remove(EXISTS.keySet().iterator().next());
         }
         return found;
     }
@@ -755,9 +748,14 @@ public final class NativeMaterialTextures {
     public record TextureBinding(ResourceLocation texture, int texId, float u0, float v0, float uScale, float vScale) {}
     public record Stats(int pages, int residentTextures, long gpuBytes, long peakGpuBytes, long preparedBytes, long animationBytes,
                         long generated, long uploads, long evictions, long deduplicated, int nativeAtlasSprites,
-                        long nativeAtlasPixelBytes, int generation, boolean atlasReady) {}
+                        long nativeAtlasPixelBytes, int generation, boolean atlasReady, long sourceBytes, int sourceEntries) {}
     private record MaterialKey(ResourceLocation base, Material material, int generation) {}
-    record TextureContext(int generation, IResourceManager resources, TextureMap atlas, int mipLevels) {}
+    record TextureContext(int generation, IResourceManager resources, TextureMap atlas, int mipLevels,
+                          SourceTextureCache sources) {
+        TextureContext(int generation, IResourceManager resources, TextureMap atlas, int mipLevels) {
+            this(generation, resources, atlas, mipLevels, new SourceTextureCache(resources));
+        }
+    }
     private record TextureRequest(TextureContext context, MaterialKey key, MaterialRenderInfo info,
                                   ResourceLocation selected, boolean override, boolean shared,
                                   boolean nativeAtlas, boolean vertexColored, int vertexColor) {}

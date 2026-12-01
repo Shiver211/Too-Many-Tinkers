@@ -13,10 +13,12 @@
     "tconevo.AvaritiaRenderUtilsMixin",
     "tconevo.DelegateModelCacheMixin",
     "hei.IngredientListBatchRendererMixin",
+    "hei.IngredientRendererMixin",
     "tconstruct.CustomTextureCreatorMixin",
     "tconstruct.BakedTableModelMixin",
     "tconstruct.TableRendererDispatcherMixin",
     "tconstruct.MaterialModelMixin",
+    "tconstruct.BakedMaterialModelMixin",
     "tconstruct.ToolItemOverrideListMixin"
   ],
   "mixins": [],

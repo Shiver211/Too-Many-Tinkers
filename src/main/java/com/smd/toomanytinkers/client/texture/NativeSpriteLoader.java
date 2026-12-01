@@ -23,6 +23,7 @@ import java.util.function.Supplier;
 public final class NativeSpriteLoader implements AutoCloseable {
     private static final ResourceLocation MISSING_TEXTURE = new ResourceLocation("missingno");
     private final IResourceManager resources;
+    private final SourceTextureCache sourceCache;
     private final Function<ResourceLocation, TextureAtlasSprite> registered;
     private final int mipLevels;
     private final Map<ResourceLocation, TextureAtlasSprite> sprites = new HashMap<>();
@@ -34,7 +35,14 @@ public final class NativeSpriteLoader implements AutoCloseable {
     public NativeSpriteLoader(IResourceManager resources,
                               Function<ResourceLocation, TextureAtlasSprite> registered,
                               int mipLevels) {
+        this(resources, registered, mipLevels, new SourceTextureCache(resources));
+    }
+
+    public NativeSpriteLoader(IResourceManager resources,
+                              Function<ResourceLocation, TextureAtlasSprite> registered,
+                              int mipLevels, SourceTextureCache sourceCache) {
         this.resources = resources;
+        this.sourceCache = sourceCache;
         this.registered = registered;
         this.mipLevels = mipLevels;
     }
@@ -52,7 +60,7 @@ public final class NativeSpriteLoader implements AutoCloseable {
         }
         // 普通 PNG 使用独立帧：不依赖 FoamFix 等是否已释放主图集的 CPU 数据。
         TextureAtlasSprite sprite;
-        try (IResource ignored = resources.getResource(textureFile(location))) {
+        try (IResource ignored = sourceCache.open(textureFile(location))) {
             sprite = new SourceSprite(location.toString());
             register(sprite);
         } catch (IOException missingFile) {
@@ -100,10 +108,10 @@ public final class NativeSpriteLoader implements AutoCloseable {
                 sprite.load(resources, file, this::source);
             } else {
                 PngSizeInfo size;
-                try (IResource header = resources.getResource(file)) {
+                try (IResource header = sourceCache.open(file)) {
                     size = PngSizeInfo.makeFromResource(header);
                 }
-                try (IResource data = resources.getResource(file)) {
+                try (IResource data = sourceCache.open(file)) {
                     boolean animated = data.getMetadata("animation") != null;
                     if (!animated && size.pngWidth != size.pngHeight) {
                         // 穿戴盔甲使用矩形画布，不经 Minecraft 的方形 item atlas 限制。
