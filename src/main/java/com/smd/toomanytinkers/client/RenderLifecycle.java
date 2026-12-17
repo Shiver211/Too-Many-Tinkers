@@ -4,6 +4,7 @@ import com.smd.toomanytinkers.client.diagnostics.TmtDiagnostics;
 import com.smd.toomanytinkers.client.armor.TmtArmorTextures;
 import com.smd.toomanytinkers.client.model.NativeToolModelCaches;
 import com.smd.toomanytinkers.client.model.TmtLazyMaterialModel;
+import com.smd.toomanytinkers.client.model.TmtLazyModifierModels;
 import com.smd.toomanytinkers.client.model.TmtMaskModelCache;
 import com.smd.toomanytinkers.client.model.TableItemModels;
 import com.smd.toomanytinkers.client.render.NativeMaterialTextures;
@@ -22,6 +23,7 @@ public final class RenderLifecycle {
     public void beforeStitch(TextureStitchEvent.Pre event) {
         if (event.getMap() == Minecraft.getMinecraft().getTextureMapBlocks()) {
             NativeMaterialTextures.beginStitch();
+            TmtLazyModifierModels.resetStats();
             clearModels();
             // 随后的 CustomTextureCreator.rebuild 负责清纹理页并重建材质索引。
         }

@@ -5,6 +5,7 @@ import com.smd.toomanytinkers.Reference;
 import com.smd.toomanytinkers.client.armor.TmtArmorTextures;
 import com.smd.toomanytinkers.client.model.NativeToolModelCaches;
 import com.smd.toomanytinkers.client.model.TmtLazyMaterialModel;
+import com.smd.toomanytinkers.client.model.TmtLazyModifierModels;
 import com.smd.toomanytinkers.client.model.TmtMaskModelCache;
 import com.smd.toomanytinkers.client.model.TableItemModels;
 import com.smd.toomanytinkers.client.render.TableItemRenderer;
@@ -71,6 +72,7 @@ public final class TmtDiagnostics {
 
     public static String summary() {
         return NativeMaterialTextures.stats() + " | " + TmtLazyMaterialModel.stats()
+                + " | " + TmtLazyModifierModels.stats()
                 + " | " + TmtNativeQuadRenderer.stats() + " | " + TmtMaskModelCache.stats()
                 + " | " + NativeToolModelCaches.stats() + " | " + TmtArmorTextures.stats()
                 + " | " + TableItemModels.stats() + " | " + TableItemRenderer.stats();
@@ -85,9 +87,9 @@ public final class TmtDiagnostics {
         report.put("processId", ProcessHandle.current().pid());
         report.put("heapUsedBytesAtSnapshot", ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed());
         report.put("heapMaxBytes", Runtime.getRuntime().maxMemory());
-        report.put("heapNote", "当前堆使用量，未强制 GC，不等于 GC 后存活堆。GPU 字节是自有纹理分配估算，不是驱动显存。模型估算不是总可达对象内存。");
         report.put("textures", NativeMaterialTextures.stats());
         report.put("models", TmtLazyMaterialModel.stats());
+        report.put("modifiers", TmtLazyModifierModels.stats());
         report.put("quads", TmtNativeQuadRenderer.stats());
         report.put("masks", TmtMaskModelCache.stats());
         report.put("tableItems", TableItemModels.stats() + ", " + TableItemRenderer.stats());
@@ -117,7 +119,6 @@ public final class TmtDiagnostics {
             }
         }
         report.put("toolAndPartItems", items);
-        report.put("inventoryNote", "注册表快照，不表示全部材质组合已烘焙或画面已通过；包装模型内部类型和动态回调需结合实际样本核对。");
         Map<String, String> mods = new TreeMap<>();
         for (ModContainer mod : Loader.instance().getActiveModList()) mods.put(mod.getModId(), mod.getVersion());
         report.put("mods", mods);

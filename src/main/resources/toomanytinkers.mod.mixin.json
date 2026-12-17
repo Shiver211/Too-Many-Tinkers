@@ -18,6 +18,7 @@
     "tconstruct.BakedTableModelMixin",
     "tconstruct.TableRendererDispatcherMixin",
     "tconstruct.MaterialModelMixin",
+    "tconstruct.ModifierModelMixin",
     "tconstruct.BakedMaterialModelMixin",
     "tconstruct.ToolItemOverrideListMixin"
   ],
