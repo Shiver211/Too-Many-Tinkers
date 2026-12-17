@@ -133,10 +133,10 @@ public final class TmtLazyModifierModels {
     /**
      * 按需解析 hasTexturePerMaterial() 强化的 Map 视图。
      * <p>
-     * {@link #containsKey(Object)}、{@link #isEmpty()} 与 {@link #size()} 故意不触发材质烘焙，
-     * 仅基于候选材质可用性判断；在有效底图的正常 TMT 运行时中与 {@link #get(Object)}/{@link #entrySet()} 一致，
-     * 若自定义 resolver 返回 null 或回退为 base，{@link #size()} 为上界估算且 {@link #entrySet()} 迭代会遵循与
-     * {@link #get(Object)} 相同的多前缀回退顺序。
+     * {@link #containsKey(Object)}、{@link #isEmpty()}、{@link #size()}、{@link #keySet()} 与
+     * {@link #toString()} 故意不触发材质烘焙，仅基于候选材质可用性或元数据判断；在有效底图的正常 TMT 运行时中
+     * 与 {@link #get(Object)}/{@link #entrySet()} 一致，若自定义 resolver 返回 null 或回退为 base，
+     * {@link #size()} 为上界估算且 {@link #entrySet()} 迭代会遵循与 {@link #get(Object)} 相同的多前缀回退顺序。
      */
     private static final class LazyModifierMap extends AbstractMap<String, IBakedModel> {
         private final Map<String, IBakedModel> fixed;
@@ -276,6 +276,105 @@ public final class TmtLazyModifierModels {
             if (removed != null) {
                 removed.clear();
             }
+        }
+
+        @Override
+        public Set<String> keySet() {
+            return new AbstractSet<>() {
+                @Override
+                public int size() {
+                    return LazyModifierMap.this.size();
+                }
+
+                @Override
+                public boolean isEmpty() {
+                    return LazyModifierMap.this.isEmpty();
+                }
+
+                @Override
+                public boolean contains(Object o) {
+                    return LazyModifierMap.this.containsKey(o);
+                }
+
+                @Override
+                public boolean remove(Object o) {
+                    if (fixed.containsKey(o)) {
+                        fixed.remove(o);
+                        if (o instanceof String name && !isDynamicBlocked(name) && hasDynamicCandidate(name)) {
+                            markRemoved(name);
+                        }
+                        return true;
+                    }
+                    if (!(o instanceof String name) || isDynamicBlocked(name) || !hasDynamicCandidate(name)) {
+                        return false;
+                    }
+                    markRemoved(name);
+                    return true;
+                }
+
+                @Override
+                public void clear() {
+                    LazyModifierMap.this.clear();
+                }
+
+                @Override
+                public Iterator<String> iterator() {
+                    Iterator<String> fixedIterator = fixed.keySet().iterator();
+                    Iterator<String> dynamicIterator = dynamicKeys().iterator();
+                    return new Iterator<>() {
+                        private String lastKey;
+                        private boolean fromFixed;
+                        private boolean canRemove;
+
+                        @Override
+                        public boolean hasNext() {
+                            return fixedIterator.hasNext() || dynamicIterator.hasNext();
+                        }
+
+                        @Override
+                        public String next() {
+                            if (fixedIterator.hasNext()) {
+                                lastKey = fixedIterator.next();
+                                fromFixed = true;
+                                canRemove = true;
+                                return lastKey;
+                            }
+                            lastKey = dynamicIterator.next();
+                            fromFixed = false;
+                            canRemove = true;
+                            return lastKey;
+                        }
+
+                        @Override
+                        public void remove() {
+                            if (!canRemove) {
+                                throw new IllegalStateException();
+                            }
+                            canRemove = false;
+                            if (fromFixed) {
+                                fixedIterator.remove();
+                                if (lastKey != null && !isDynamicBlocked(lastKey) && hasDynamicCandidate(lastKey)) {
+                                    markRemoved(lastKey);
+                                }
+                            } else {
+                                markRemoved(lastKey);
+                            }
+                        }
+                    };
+                }
+            };
+        }
+
+        @Override
+        public String toString() {
+            List<String> prefixes = new ArrayList<>(perMaterial.size());
+            for (PerMaterial entry : perMaterial) {
+                prefixes.add(entry.prefix());
+            }
+            return "LazyModifierMap{fixed=" + fixed.size()
+                    + ", perMaterial=" + prefixes
+                    + ", cleared=" + cleared
+                    + ", removed=" + (removed == null ? 0 : removed.size()) + "}";
         }
 
         @Override

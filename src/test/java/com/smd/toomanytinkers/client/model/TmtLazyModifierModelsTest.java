@@ -231,6 +231,52 @@ class TmtLazyModifierModelsTest {
         assertSame(afterClear, map.get("custom"));
     }
 
+    @Test void keySetAndToStringNeverTriggerMaterialBaking() {
+        Map<String, IBakedModel> fixed = new LinkedHashMap<>();
+        fixed.put("haste", dummyModel());
+
+        AtomicInteger availabilityChecks = new AtomicInteger();
+        AtomicInteger builds = new AtomicInteger();
+        IBakedModel fortifyBase = dummyModel();
+
+        Map<String, IBakedModel> map = TmtLazyModifierModels.lazyMap(
+                fixed,
+                List.of(new TmtLazyModifierModels.PerMaterial(
+                        "fortify", new ResourceLocation("tconstruct:items/pickaxe/mod_fortified"),
+                        fortifyBase, id -> {
+                            builds.incrementAndGet();
+                            return dummyModel();
+                        })),
+                (base, id) -> {
+                    availabilityChecks.incrementAndGet();
+                    return id.equals("iron") || id.equals("cobalt");
+                },
+                () -> List.of("iron", "cobalt", "dark_steel"));
+
+        // toString() 不应扫描材质，也不应触发烘焙。
+        String summary = map.toString();
+        assertTrue(summary.contains("fixed=1"));
+        assertTrue(summary.contains("fortify"));
+        assertEquals(0, availabilityChecks.get());
+        assertEquals(0, builds.get());
+
+        // keySet 迭代、查询与删除均应零烘焙。
+        Set<String> keys = map.keySet();
+        assertEquals(List.of("haste", "fortifyiron", "fortifycobalt"), new ArrayList<>(keys));
+        assertTrue(keys.contains("fortifyiron"));
+        assertFalse(keys.contains("fortifydark_steel"));
+        assertTrue(keys.remove("fortifyiron"));
+        assertFalse(keys.remove("fortifyiron"));
+        assertFalse(map.containsKey("fortifyiron"));
+        assertNull(map.get("fortifyiron"));
+        assertEquals(List.of("haste", "fortifycobalt"), new ArrayList<>(keys));
+
+        // 通过 keySet 迭代器删除同样不触发烘焙。
+        assertTrue(keys.removeIf(key -> key.equals("fortifycobalt")));
+        assertEquals(List.of("haste"), new ArrayList<>(keys));
+        assertEquals(0, builds.get());
+    }
+
     @Test void resetStatsClearsLazyPerMaterialCounter() {
         TmtLazyModifierModels.resetStats();
         assertTrue(TmtLazyModifierModels.stats().startsWith("lazyPerMaterialModifiers=0, "));
